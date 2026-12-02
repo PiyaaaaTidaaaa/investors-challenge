@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Investors' Challenge · จอใหญ่</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+body{font-size:20px}
+main{padding:28px 0}
+.st{display:flex;align-items:baseline;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+.st .n{background:var(--sun);color:#3a2a00;border-radius:999px;padding:6px 18px;font-family:Mitr;font-size:22px}
+.st h2{font-size:clamp(30px,3.6vw,48px)}
+.lobby{display:grid;grid-template-columns:auto minmax(0,1fr);gap:40px;align-items:center}
+#qr{background:#fff;padding:18px;border-radius:24px;width:fit-content}
+#qr img,#qr canvas{display:block;width:min(36vh,340px)!important;height:auto!important}
+.url{font-family:Mitr;font-size:clamp(18px,2vw,26px);word-break:break-all;color:var(--teal)}
+.gs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-top:18px}
+.gs div{border-radius:18px;padding:14px 8px;text-align:center;font-family:Mitr;font-size:26px;background:var(--card);border:2px solid var(--line);color:var(--mute)}
+.gs div small{display:block;font-size:15px;font-family:"IBM Plex Sans Thai"}
+.gs .in{border-color:var(--teal);color:var(--ink)}
+.gs .ok{background:var(--up);border-color:var(--up);color:#fff}
+.gs .ok small{color:#fff}
+.gs .bad{background:var(--down);border-color:var(--down);color:#fff}
+.news p{font-size:clamp(34px,4.6vw,64px)}
+.rets{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+.rets .tile{align-items:flex-start}
+.rets .rt{font-size:clamp(34px,3.6vw,52px)}
+.two{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;margin-top:24px;align-items:start}
+.rk .nm,.rk .mv{font-size:24px}
+.pod{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:end;margin:10px 0 30px}
+.pod div{border-radius:26px 26px 10px 10px;text-align:center;padding:22px 10px;color:#fff;font-family:Mitr}
+.pod .p1{background:var(--head);min-height:300px;order:2}.pod .p2{background:#3C8E84;min-height:240px;order:1}.pod .p3{background:#5FA79D;min-height:200px;order:3}
+.pod b{display:block;font-size:clamp(40px,5vw,72px);color:var(--sun);font-weight:500}
+.pod .g{font-size:clamp(26px,3vw,40px)}.pod .m{font-size:22px;color:#fff;opacity:.9}
+@media(max-width:900px){.lobby,.two{grid-template-columns:minmax(0,1fr)}.rets{grid-template-columns:repeat(2,minmax(0,1fr))}.gs{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<div id="demo" class="demo" hidden>โหมดซ้อม</div>
+<header><div class="wrap hrow"><div><h1>Investors' Challenge</h1><div class="sub">เกมลงทุนจำลอง · เงินตั้งต้น 100,000 บาท</div></div><span class="chip" id="ph"></span></div></header>
+<main class="wrap" id="app"><div class="wait"><span class="dots"><i></i><i></i><i></i></span><div class="big">กำลังเชื่อมต่อ</div></div></main>
+<script type="module">
+import { initDB } from './db.js';
+import { ASSETS, START, GROUPS, ROUNDS, PHASE, num, fm, fp, standings, assetHead, popup, errText, gname, at, compute } from './game.js';
+const $ = id => document.getElementById(id);
+const app = $('app');
+let D, game = undefined, groups = null, key = '';
+try { D = await initDB({ role: 'screen' }); } catch (e) { popup({ title: 'เชื่อมต่อไม่ได้', msg: errText(e) }); throw e; }
+if (D.mode === 'demo') $('demo').hidden = false;
+D.on('game', v => { game = v || { round: '1', phase: 'lobby' }; draw(); });
+D.on('groups', v => { groups = v || {}; draw(); });
+const playURL = new URL('index.html', location.href).href.replace(/\?.*$/, '');
+
+function status(i, r) {
+  const g = at(groups, i);
+  if (!g || !g.owner) return ['', 'ว่าง'];
+  const rd = at(g.rounds, r);
+  if (game.phase === 'lobby') return ['in', 'เข้าแล้ว'];
+  if (rd && rd.confirmed) return compute(g, game)[r - 1].invalid ? ['bad', 'ผิดกติกา'] : ['ok', 'ส่งแล้ว'];
+  return ['in', 'ยังไม่ส่ง'];
+}
+const grid = r => '<div class="gs">' + Array.from({ length: GROUPS }, (_, k) => { const s = status(k + 1, r); return `<div class="${s[0]}">${k + 1}<small>${s[1]}</small></div>`; }).join('') + '</div>';
+const rankHTML = (list, n) => '<div class="rank">' + list.slice(0, n).map(x => `<div class="rk ${x.rank === 1 ? 'top' : ''}"><span class="no">${x.rank}</span><span class="nm">${gname(x.g)}</span><span class="mv">${fm(x.m)} ฿<small class="${x.m >= START ? 'p' : 'm'}">${fp((x.m / START - 1) * 100)}</small></span></div>`).join('') + '</div>';
+
+function draw() {
+  if (game === undefined || groups === null) return;
+  const r = Number(game.round) || 1, ph = game.phase, rd = ROUNDS[r] || {};
+  $('ph').textContent = ph === 'lobby' || ph === 'ended' ? PHASE[ph] : `ตาที่ ${r} · ${PHASE[ph]}`;
+  const k = r + ph;
+  if (ph === 'lobby') {
+    if (k !== key) {
+      app.innerHTML = `<div class="lobby"><div id="qr"></div><div><div class="st"><h2>ตัวแทนกลุ่ม สแกนเลย!</h2></div><p style="margin:0 0 6px">สแกน QR แล้วกดเลือกเลขกลุ่มของตัวเอง กลุ่มละ 1 เครื่อง</p><div class="url" id="url"></div><div id="g"></div></div></div>`;
+      $('url').textContent = playURL;
+      try { new QRCode($('qr'), { text: playURL, width: 340, height: 340, colorDark: '#0F5E57', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M }); } catch (e) { $('qr').textContent = 'สร้าง QR ไม่ได้'; }
+    }
+    $('g').innerHTML = grid(r);
+  } else if (ph === 'news' || ph === 'event') {
+    if (k !== key) { app.innerHTML = `<div class="st"><span class="n">ตาที่ ${r}</span><h2>${ph === 'news' ? 'ข่าวจากวงใน' : 'เกิดอะไรขึ้น?'}</h2></div><div class="news ${ph === 'event' ? 'ev' : ''}"><span class="tag">${ph === 'news' ? 'ข่าวจากวงใน' : 'ข่าวด่วน'}</span><p id="t"></p></div>`; $('t').textContent = ph === 'news' ? rd.news : rd.event; }
+  } else if (ph === 'open' || ph === 'closed') {
+    app.innerHTML = `<div class="st"><span class="n">ตาที่ ${r}</span><h2>${ph === 'open' ? 'แบ่งเงินลงทุนได้เลย!' : 'ปิดรับแล้ว รอเฉลย'}</h2></div>
+     <div class="news mini"><span class="tag">ข่าวจากวงใน</span><p id="t" style="font-size:26px"></p></div>
+     <p style="margin:18px 0 0">ใส่ได้ไม่เกิน 40% ต่อสินทรัพย์ · ไม่ต้องลงครบ เงินที่เหลือเป็นเงินสด</p>${grid(r)}`;
+    $('t').textContent = rd.news || '';
+  } else if (ph === 'reveal') {
+    const ret = at(game.returns, r) || {}, list = standings(groups, game);
+    app.innerHTML = `<div class="st"><span class="n">ตาที่ ${r}</span><h2>เฉลยผลตอบแทน</h2></div>
+     <div class="rets">${ASSETS.map(a => { const v = num(ret[a.k]); return `<div class="tile">${assetHead(a)}<div class="rt ${v > 0 ? 'p' : v < 0 ? 'm' : ''}">${fp(v)}</div><p class="desc" data-n="${a.k}" style="font-size:16px"></p></div>`; }).join('')}</div>
+     <div class="two"><div><h3 style="font-size:26px;margin-bottom:12px">อันดับหลังตาที่ ${r}</h3>${rankHTML(list, 6)}</div><div>${list.length > 6 ? rankHTML(list.slice(6), 6).replace(/<span class="no">/g, '<span class="no">') : ''}</div></div>`;
+    app.querySelectorAll('[data-n]').forEach(p => p.textContent = (rd.notes || {})[p.dataset.n] || '');
+  } else if (ph === 'ended') {
+    const list = standings(groups, game), t = list.slice(0, 3);
+    const tied = list.length > 1 && Math.round(list[0].m * 100) === Math.round(list[1].m * 100);
+    app.innerHTML = `<div class="st"><h2>🏆 ผู้ชนะ Investors' Challenge</h2></div>
+     <div class="pod">${t.map((x, i) => `<div class="p${i + 1}"><b>${i + 1}</b><div class="g">${gname(x.g)}</div><div class="m">${fm(x.m)} ฿ (${fp((x.m / START - 1) * 100)})</div></div>`).join('')}</div>
+     ${tied ? '<p style="text-align:center">ยอดเงินเท่ากัน ตัดสินจากกลุ่มที่กดยืนยันตาที่ 3 ก่อน</p>' : ''}
+     ${list.length > 3 ? rankHTML(list.slice(3), 12) : ''}`;
+  }
+  key = k;
+}
+</script>
+</body>
+</html>

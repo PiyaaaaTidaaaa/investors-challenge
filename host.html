@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Host · Investors' Challenge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.now{display:flex;flex-direction:column;gap:12px}
+.now .big{font-size:30px}
+.flow{display:flex;gap:6px;flex-wrap:wrap}.flow span{font-size:13px;padding:4px 10px;border-radius:999px;background:var(--soft);color:var(--mute)}
+.flow .on{background:var(--sun);color:#3a2a00;font-weight:600}.flow .past{color:var(--teal)}
+.retg{display:grid;gap:8px}
+.ret{display:grid;grid-template-columns:minmax(0,1fr) 52px 110px;gap:8px;align-items:center}
+.ret .sg{min-height:44px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);font-size:20px}
+.ret .sg.neg{background:var(--down);color:#fff;border-color:var(--down)}
+.ret input{min-height:44px;border-radius:12px;border:1.5px solid var(--line);background:var(--soft);text-align:right;padding:0 12px;font-size:18px;width:100%}
+.draft{background:color-mix(in srgb,var(--sun) 25%,transparent);border-radius:10px;padding:6px 10px;font-size:14px}
+.top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.unl{border:1.5px solid var(--line);background:var(--card);border-radius:10px;padding:6px 12px;min-height:38px;font-size:14px}
+.danger{border:1.5px solid var(--down);color:var(--down);background:transparent;border-radius:12px;padding:10px 16px;min-height:44px}
+@media(max-width:900px){.ctl{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div id="demo" class="demo" hidden>โหมดซ้อม: ซิงก์กันได้แค่แท็บในเบราว์เซอร์นี้</div>
+<header><div class="wrap hrow">
+  <div><h1>Host · Investors' Challenge</h1><div class="sub" id="who"></div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><a class="chip" href="screen.html" target="_blank" style="color:#fff;text-decoration:none">เปิดจอโปรเจกเตอร์ ↗</a><a class="chip" href="index.html" target="_blank" style="color:#fff;text-decoration:none">หน้าน้อง ↗</a></div>
+</div></header>
+<main class="wrap" id="app"><div class="wait"><span class="dots"><i></i><i></i><i></i></span><div class="big">กำลังเชื่อมต่อ</div></div></main>
+<script type="module">
+import { initDB } from './db.js';
+import { PRESET } from './returns.js';
+import { ASSETS, START, GROUPS, ROUNDS, PHASE, num, fm, fp, compute, money, standings, validate, popup, closePopup, errText, gname, at } from './game.js';
+
+const $ = id => document.getElementById(id);
+const app = $('app');
+const FLOW = ['news', 'open', 'closed', 'event', 'reveal'];
+const LABEL = { news: 'ข่าววงใน', open: 'เปิดแบ่งเงิน', closed: 'ปิดรับ', event: 'เหตุการณ์', reveal: 'เฉลยผล' };
+let D, game = undefined, groups = null, edit = {}, editKey = "";
+
+try { D = await initDB({ role: 'host' }); }
+catch (e) { popup({ title: 'เชื่อมต่อไม่ได้', msg: errText(e) }); throw e; }
+if (D.mode === 'demo') $('demo').hidden = false;
+
+if (!D.isHost) {
+  $('who').textContent = 'ต้องล็อกอินก่อน';
+  app.innerHTML = `<div class="card wait"><div class="big">เฉพาะพี่ host</div><p>ล็อกอินด้วยบัญชี Google ที่ตั้งเป็น host ไว้</p><button class="cta" id="login">ล็อกอินด้วย Google</button></div>`;
+  $('login').onclick = () => D.signInHost().catch(e => popup({ title: 'ล็อกอินไม่สำเร็จ', msg: errText(e) }));
+} else {
+  $('who').innerHTML = `ล็อกอินเป็น <span id="em"></span> · <button class="link" id="out" style="color:#fff;padding:0;min-height:0">ออกจากระบบ</button>`;
+  $('em').textContent = D.email || '';
+  $('out').onclick = () => D.signOut();
+  D.on('game', v => { game = v; draw(); }, e => popup({ title: 'อ่านข้อมูลไม่ได้', msg: errText(e) }));
+  D.on('groups', v => { groups = v || {}; draw(); });
+  D.connected(ok => { if (!ok) popup({ title: 'เน็ตของ host หลุด!', msg: 'ปุ่มต่าง ๆ จะยังไม่ทำงานจนกว่าจะต่อเน็ตได้' }); else closePopup(); });
+}
+
+const R = () => Number(game.round) || 1;
+function nextOf(g) {
+  const r = Number(g.round) || 1, ph = g.phase;
+  if (ph === 'lobby') return { round: '1', phase: 'news' };
+  if (ph === 'ended') return null;
+  if (ph === 'reveal') return r < 3 ? { round: String(r + 1), phase: 'news' } : { round: '3', phase: 'ended' };
+  return { round: String(r), phase: FLOW[FLOW.indexOf(ph) + 1] };
+}
+function prevOf(g) {
+  const r = Number(g.round) || 1, ph = g.phase;
+  if (ph === 'lobby') return null;
+  if (ph === 'ended') return { round: '3', phase: 'reveal' };
+  if (ph === 'news') return r === 1 ? { round: '1', phase: 'lobby' } : { round: String(r - 1), phase: 'reveal' };
+  return { round: String(r), phase: FLOW[FLOW.indexOf(ph) - 1] };
+}
+const nextLabel = g => {
+  const n = nextOf(g); if (!n) return null;
+  return { news: `เริ่มตาที่ ${n.round}: เปิดข่าววงใน`, open: 'เปิดให้น้องแบ่งเงิน', closed: 'ปิดรับการแบ่งเงิน', event: 'เฉลยเหตุการณ์', reveal: 'เฉลยผลตอบแทน', ended: 'จบเกม ประกาศผู้ชนะ' }[n.phase];
+};
+
+function roundStatus(g, r) {
+  const rd = at(g && g.rounds, r);
+  const rows = compute(g, game), row = rows[r - 1];
+  if (!rd) return ['wait', 'ยังไม่แบ่ง'];
+  if (!rd.confirmed) return ['wait', 'ร่างอยู่ ยังไม่ส่ง'];
+  if (row && row.invalid) return ['bad', 'ส่งแต่ผิดกติกา'];
+  return ['ok', 'ส่งแล้ว'];
+}
+
+let skKey = '', neg = {};
+function draw() {
+  if (!D.isHost || groups === null || game === undefined) return;
+  if (!game) {
+    skKey = '';
+    app.innerHTML = `<div class="card wait"><div class="big">ยังไม่มีห้องเกม</div><p>กดสร้างห้องเพื่อเริ่ม แล้วให้ตัวแทนกลุ่มสแกน QR บนจอโปรเจกเตอร์</p><button class="cta" id="init">สร้างห้องเกม</button></div>`;
+    return;
+  }
+  const r = R(), ph = game.phase;
+  const ek = r + '|' + JSON.stringify(at(game.returns, r) || null);
+  if (ek !== editKey) { editKey = ek; edit = { ...(at(game.returns, r) || PRESET[r] || {}) }; neg = Object.fromEntries(ASSETS.map(a => [a.k, num(edit[a.k]) < 0])); }
+  const k = [r, ph, ek].join('|');
+  if (k !== skKey) { skKey = k; skeleton(); }
+  dynamic();
+}
+function skeleton() {
+  const r = R(), ph = game.phase, revealed = !!at(game.returns, r);
+  const steps = ['lobby', ...[1, 2, 3].flatMap(x => FLOW.map(f => x + ':' + f)), 'ended'];
+  const curStep = ph === 'lobby' || ph === 'ended' ? ph : r + ':' + ph;
+  const ci = steps.indexOf(curStep), nl = nextLabel(game);
+  app.innerHTML = `
+  <div class="ctl">
+   <section class="card now">
+     <div class="sub" style="color:var(--mute)">ตอนนี้</div>
+     <div class="big">${ph === 'lobby' ? 'รอเริ่มเกม' : ph === 'ended' ? 'จบเกมแล้ว' : `ตาที่ ${r} · ${PHASE[ph]}`}</div>
+     <div class="flow">${steps.slice(Math.max(0, ci - 2), ci + 4).map(s => `<span class="${s === curStep ? 'on' : steps.indexOf(s) < ci ? 'past' : ''}">${s === 'lobby' ? 'รอเริ่ม' : s === 'ended' ? 'จบเกม' : 'ตา ' + s.split(':')[0] + ' ' + LABEL[s.split(':')[1]]}</span>`).join('')}</div>
+     ${ph !== 'lobby' && ph !== 'ended' ? `<div class="news mini"><span class="tag">${ph === 'event' || ph === 'reveal' ? 'เหตุการณ์' : 'ข่าววงใน'}</span><p id="nw"></p></div>` : ''}
+     <div class="row" id="sent"></div>
+     ${nl ? `<button class="cta" id="next">${nl} →</button>` : ''}
+     ${prevOf(game) ? '<button class="link" id="prev">← ย้อนกลับหนึ่งขั้น</button>' : ''}
+   </section>
+   <section class="card">
+     <div class="top"><h2 style="font-size:20px">ผลตอบแทนตาที่ ${r} (%)</h2><span class="pill ${revealed ? 'ok' : 'wait'}">${revealed ? 'เฉลยแล้ว' : 'ยังไม่เฉลย'}</span></div>
+     ${ROUNDS[r] && ROUNDS[r].draft ? '<p class="draft">ตาที่ 3 เป็นร่างของ Claude ให้ทีม Part 3 ตรวจก่อนใช้จริง</p>' : ''}
+     <div class="retg">${ASSETS.map(a => `<div class="ret"><span><i class="dot" style="background:${a.c}"></i>${a.n}</span><button class="sg ${neg[a.k] ? 'neg' : ''}" data-sg="${a.k}" aria-label="สลับบวกลบ">${neg[a.k] ? '−' : '+'}</button><input data-rk="${a.k}" inputmode="decimal" value="${Math.abs(num(edit[a.k]))}"></div>`).join('')}</div>
+     ${revealed ? '<button class="cta ghost" id="saveRet" style="margin-top:14px;width:100%">อัปเดตผลที่เฉลยแล้ว (ทุกจอคำนวณใหม่)</button>' : '<p class="hint" style="margin-top:12px">ตัวเลขจะส่งไปที่จอน้องตอนกด "เฉลยผลตอบแทน"</p>'}
+   </section>
+  </div>
+  <section class="card" style="margin-top:20px">
+    <div class="top"><h2 style="font-size:20px">กลุ่มทั้งหมด</h2><span class="sub" style="color:var(--mute)">ปลดล็อก = ให้เครื่องใหม่เข้าแทน ข้อมูลกลุ่มยังอยู่ครบ</span></div>
+    <div class="scroll" id="gt"></div>
+  </section>
+  <section style="margin-top:28px;text-align:right"><button class="danger" id="reset">รีเซ็ตเกมทั้งหมด</button></section>`;
+  const nw = $('nw'); if (nw) nw.textContent = (ROUNDS[r] || {})[ph === 'event' || ph === 'reveal' ? 'event' : 'news'] || '';
+}
+function dynamic() {
+  const r = R(), list = standings(groups, game);
+  let joined = 0, sent = 0;
+  for (let i = 1; i <= GROUPS; i++) { const g = at(groups, i); if (g && g.owner) { joined++; if (roundStatus(g, r)[0] === 'ok') sent++; } }
+  $('sent').innerHTML = game.phase === 'lobby' ? `<span>ตัวแทนเข้ากลุ่มแล้ว</span><b>${joined} / ${GROUPS}</b>` : game.phase === 'open' || game.phase === 'closed' ? `<span>ส่งการแบ่งเงินแล้ว</span><b>${sent} / ${joined} กลุ่ม</b>` : '';
+  $('gt').innerHTML = `<table><tr><th>กลุ่ม</th><th>เครื่องตัวแทน</th><th>ตาที่ ${r}</th><th>เงินล่าสุด</th><th>อันดับ</th><th></th></tr>
+    ${Array.from({ length: GROUPS }, (_, k) => k + 1).map(i => {
+      const g = at(groups, i), st = g && g.owner ? roundStatus(g, r) : null, x = list.find(y => y.g === i);
+      const dev = !g || !g.owner ? '<span class="dot"></span>ว่าง' : g.online === false ? '<span class="dot off"></span>หลุด' : '<span class="dot on"></span>ออนไลน์';
+      return `<tr><td>${gname(i)}</td><td>${dev}</td><td>${st ? `<span class="pill ${st[0]}">${st[1]}</span>` : '–'}</td><td>${x ? fm(x.m) : '–'}</td><td>${x ? '#' + x.rank : '–'}</td><td>${g && g.owner ? `<button class="unl" data-unlock="${i}">ปลดล็อก</button>` : ''}</td></tr>`;
+    }).join('')}</table>`;
+}
+
+const readEdit = () => Object.fromEntries(ASSETS.map(a => [a.k, num(edit[a.k])]));
+async function go(target) {
+  const r = R(), upd = { round: target.round, phase: target.phase };
+  if (target.phase === 'reveal') upd['returns/' + target.round] = readEdit();
+  // ย้อนออกจากหน้าเฉลยของตานั้น = ซ่อนผลตาที่เฉลยไป
+  if (game.phase === 'reveal' && target.phase !== 'reveal' && target.phase !== 'news' && target.phase !== 'ended') upd['returns/' + r] = null;
+  try { await D.update('game', upd); }
+  catch (e) { popup({ title: 'เปลี่ยนขั้นไม่สำเร็จ', msg: /PERMISSION/i.test(String(e.code || e.message)) ? 'บัญชีนี้ไม่ได้ตั้งเป็น host ในกฎของ Firebase' : errText(e) }); }
+}
+
+app.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'init') { D.set('game', { round: '1', phase: 'lobby' }).catch(err => popup({ title: 'สร้างห้องไม่ได้', msg: errText(err) })); return; }
+  if (b.id === 'next') {
+    const n = nextOf(game);
+    if (n.phase === 'closed') {
+      const un = []; for (let i = 1; i <= GROUPS; i++) { const g = at(groups, i); if (g && g.owner && roundStatus(g, R())[0] !== 'ok') un.push(gname(i)); }
+      if (un.length && !(await popup({ type: 'warn', title: `ยังไม่ส่ง ${un.length} กลุ่ม`, msg: un.join(', ') + ' — ถ้าปิดรับตอนนี้ กลุ่มเหล่านี้จะถือเงินสดทั้งหมดในตานี้', ok: 'ปิดรับเลย', cancel: 'รอก่อน' }))) return;
+    }
+    if (n.phase === 'reveal') {
+      const ok = await popup({ type: 'info', title: `เฉลยตาที่ ${R()}?`, msg: ASSETS.map(a => `${a.n} ${fp(num(edit[a.k]))}`), ok: 'เฉลยเลย', cancel: 'ยังก่อน' });
+      if (!ok) return;
+    }
+    return go(n);
+  }
+  if (b.id === 'prev') {
+    const ok = await popup({ type: 'warn', title: 'ย้อนกลับหนึ่งขั้น?', msg: 'จอน้องทุกเครื่องจะย้อนตามไปด้วย', ok: 'ย้อน', cancel: 'ยกเลิก' });
+    if (ok) go(prevOf(game));
+    return;
+  }
+  if (b.dataset.sg) { const k = b.dataset.sg; neg[k] = !neg[k]; edit[k] = (neg[k] ? -1 : 1) * Math.abs(num(edit[k])); b.classList.toggle('neg', neg[k]); b.textContent = neg[k] ? '−' : '+'; return; }
+  if (b.id === 'saveRet') {
+    const ok = await popup({ type: 'warn', title: `แก้ผลตาที่ ${R()}?`, msg: ASSETS.map(a => `${a.n} ${fp(num(edit[a.k]))}`), ok: 'อัปเดต', cancel: 'ยกเลิก' });
+    if (ok) D.set('game/returns/' + R(), readEdit()).catch(err => popup({ title: 'อัปเดตไม่สำเร็จ', msg: errText(err) }));
+    return;
+  }
+  if (b.dataset.unlock) {
+    const g = b.dataset.unlock;
+    const ok = await popup({ type: 'warn', title: `ปลดล็อก ${gname(g)}?`, msg: 'เครื่องเดิมจะหลุดออกจากกลุ่ม แล้วเครื่องใหม่สแกนเลือกกลุ่มนี้แทนได้ ตัวเลขที่แบ่งไว้ยังอยู่ครบ', ok: 'ปลดล็อก', cancel: 'ยกเลิก' });
+    if (ok) D.update('groups/' + g, { owner: null, online: null }).catch(err => popup({ title: 'ปลดล็อกไม่ได้', msg: errText(err) }));
+    return;
+  }
+  if (b.id === 'reset') {
+    const a = await popup({ title: 'รีเซ็ตเกมทั้งหมด?', msg: 'ข้อมูลทุกกลุ่มทุกตาจะหายถาวร และทุกเครื่องต้องเลือกกลุ่มใหม่', ok: 'ต่อไป', cancel: 'ยกเลิก' });
+    if (!a) return;
+    const c = await popup({ title: 'แน่ใจจริง ๆ นะ?', msg: 'ย้อนกลับไม่ได้', ok: 'ลบทั้งหมด', cancel: 'ไม่ลบ' });
+    if (!c) return;
+    try { await D.remove('groups'); await D.set('game', { round: '1', phase: 'lobby' }); popup({ type: 'ok', title: 'รีเซ็ตแล้ว' }); }
+    catch (err) { popup({ title: 'รีเซ็ตไม่สำเร็จ', msg: errText(err) }); }
+  }
+});
+app.addEventListener('input', e => {
+  const t = e.target; if (!t.dataset.rk) return;
+  t.value = t.value.replace(/[^\d.]/g, '');
+  if ((t.value.match(/\./g) || []).length > 1) t.value = t.value.replace(/\.(?=.*\.)/g, '');
+  edit[t.dataset.rk] = (neg[t.dataset.rk] ? -1 : 1) * num(t.value);
+});
+</script>
+</body>
+</html>

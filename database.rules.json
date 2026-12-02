@@ -1,0 +1,53 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "game": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email_verified == true && auth.token.email.toLowerCase() == 'ampaichaichok2548@gmail.com'",
+      "round": { ".validate": "newData.isString() && newData.val().matches(/^[123]$/)" },
+      "phase": { ".validate": "newData.isString() && newData.val().matches(/^(lobby|news|open|closed|event|reveal|ended)$/)" },
+      "returns": {
+        "$r": {
+          ".validate": "$r.matches(/^[123]$/) && newData.hasChildren(['dep','bond','fund','stock','gold'])",
+          "$k": { ".validate": "$k.matches(/^(dep|bond|fund|stock|gold)$/) && newData.isNumber() && newData.val() >= -100 && newData.val() <= 1000" }
+        }
+      },
+      "$other": { ".validate": false }
+    },
+
+    "groups": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email_verified == true && auth.token.email.toLowerCase() == 'ampaichaichok2548@gmail.com'",
+      "$g": {
+        ".validate": "$g.matches(/^([1-9]|1[0-2])$/)",
+
+        "owner": {
+          ".write": "auth != null && ((!data.exists() && newData.val() == auth.uid) || (data.val() == auth.uid && (newData.val() == auth.uid || !newData.exists())))"
+        },
+        "joinedAt": {
+          ".write": "auth != null && newData.parent().child('owner').val() == auth.uid",
+          ".validate": "newData.val() == now || newData.isNumber()"
+        },
+        "online": {
+          ".write": "auth != null && (root.child('groups/' + $g + '/owner').val() == auth.uid || newData.parent().child('owner').val() == auth.uid)",
+          ".validate": "newData.isBoolean()"
+        },
+        "rounds": {
+          "$r": {
+            ".write": "auth != null && root.child('groups/' + $g + '/owner').val() == auth.uid && root.child('game/phase').val() == 'open' && root.child('game/round').val() == $r",
+            ".validate": "$r.matches(/^[123]$/) && newData.hasChildren(['alloc','confirmed'])",
+            "alloc": {
+              "$k": { ".validate": "$k.matches(/^(dep|bond|fund|stock|gold)$/) && newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000" }
+            },
+            "confirmed": { ".validate": "newData.isBoolean()" },
+            "confirmedAt": { ".validate": "newData.val() == now" },
+            "$other": { ".validate": false }
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

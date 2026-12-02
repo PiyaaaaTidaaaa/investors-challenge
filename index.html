@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Investors' Challenge</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="demo" class="demo" hidden>โหมดซ้อม: ซิงก์กันได้แค่แท็บในเบราว์เซอร์นี้</div>
+<header><div class="wrap hrow">
+  <div class="brand">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><g fill="#FFC94A" stroke="#D9A21E" stroke-width="2"><ellipse cx="32" cy="46" rx="18" ry="6"/><path d="M14 46v-6c0 3.3 8 6 18 6s18-2.7 18-6v6"/><ellipse cx="32" cy="38" rx="18" ry="6"/><path d="M14 38v-6c0 3.3 8 6 18 6s18-2.7 18-6v6"/><ellipse cx="32" cy="30" rx="18" ry="6"/></g><path d="M40 6h10v10M50 6L36 20" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><h1>Investors' Challenge</h1><div class="sub" id="hsub">เกมลงทุนจำลอง 3 ตา</div></div>
+  </div>
+  <div id="hchips" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+</div></header>
+<main class="wrap" id="app"><div class="wait"><span class="dots"><i></i><i></i><i></i></span><div class="big">กำลังเชื่อมต่อ</div></div></main>
+<script type="module">
+import { initDB } from './db.js';
+import { ASSETS, START, CAP, GROUPS, ROUNDS, PHASE, num, fm, fp, zero, normAlloc, sum, validate, compute, money, standings, assetHead, popup, closePopup, errText, gname, at } from './game.js';
+
+const $ = id => document.getElementById(id);
+const app = $('app');
+let D, game = null, groups = null, myG = null, wasMine = false;
+let draft = null, draftKey = '', viewKey = '', saveT = null, warnedChars = false;
+let lastPhase = null, lastRound = null, claiming = 0, presenceOn = false;
+
+try {
+  D = await initDB({ role: 'player' });
+} catch (e) {
+  app.innerHTML = '<div class="wait"><div class="big">เชื่อมต่อไม่ได้</div><p>ลองรีเฟรชหน้า หรือเช็กอินเทอร์เน็ต</p></div>';
+  popup({ title: 'เชื่อมต่อไม่ได้', msg: errText(e) + ' ลองรีเฟรชหน้านี้อีกครั้ง' });
+  throw e;
+}
+if (D.mode === 'demo') $('demo').hidden = false;
+try { myG = Number(localStorage.getItem('ic-group')) || null; } catch (e) {}
+
+D.on('game', v => { game = v || { round: '1', phase: 'lobby' }; tick(); }, e => popup({ title: 'อ่านข้อมูลเกมไม่ได้', msg: errText(e) }));
+D.on('groups', v => { groups = v || {}; tick(); });
+let offline = false;
+D.connected(ok => {
+  if (!ok && !offline) { offline = true; popup({ title: 'เน็ตหลุด!', msg: 'เครื่องนี้ขาดการเชื่อมต่อ ตัวเลขยังไม่ถูกส่ง รอสักครู่หรือเช็กสัญญาณ Wi-Fi / 4G', ok: 'รอการเชื่อมต่อ' }); }
+  if (ok && offline) { offline = false; closePopup(); popup({ type: 'ok', title: 'กลับมาออนไลน์แล้ว', msg: 'เล่นต่อได้เลย' }); }
+});
+
+const R = () => Number(game.round) || 1;
+const mine = () => myG && at(groups, myG) && at(groups, myG).owner === D.uid;
+
+function tick() {
+  if (!game || !groups) return;
+  // ถูกปลดออกจากกลุ่ม
+  if (myG && !mine()) {
+    if (claiming && Date.now() - claiming < 6000) return; // รอข้อมูลล่าสุดหลังจองกลุ่ม
+    if (wasMine) popup({ type: 'warn', title: 'เครื่องนี้ไม่ได้เป็นตัวแทนกลุ่มแล้ว', msg: 'พี่ host ปลดล็อกกลุ่มนี้ให้เครื่องอื่น ถ้าคิดว่าผิด ให้บอกพี่ประจำกลุ่ม' });
+    myG = null; wasMine = false; claiming = 0; presenceOn = false; try { localStorage.removeItem('ic-group'); } catch (e) {}
+  }
+  if (mine()) { wasMine = true; claiming = 0; }
+
+  // เปลี่ยนขั้นเกม: แจ้งเตือนถ้ายังไม่ได้ยืนยัน
+  if (mine() && lastPhase === 'open' && game.phase !== 'open' && lastRound === game.round) {
+    const rd = at(at(groups, myG).rounds, R());
+    if (!rd || !rd.confirmed) popup({ title: 'หมดเวลาแบ่งเงิน!', msg: `กลุ่มของเรายังไม่ได้กดยืนยันในตาที่ ${R()} รอบนี้จะถือเป็นเงินสดทั้งหมด (ไม่ได้ไม่เสีย)`, ok: 'รับทราบ' });
+  }
+  lastPhase = game.phase; lastRound = game.round;
+
+  header();
+  const crd = mine() ? at(at(groups, myG).rounds, R()) : null;
+  const key = [myG, game.round, game.phase, mine(), !!(crd && crd.confirmed)].join('|');
+  if (key !== viewKey) { viewKey = key; render(); } else refresh();
+}
+
+function header() {
+  const ch = [];
+  if (mine()) {
+    const rows = compute(at(groups, myG), game);
+    ch.push(`<span class="chip">${gname(myG)}</span><span class="chip">เงินตอนนี้ <b>${fm(money(rows))} ฿</b></span>`);
+  }
+  $('hchips').innerHTML = ch.join('');
+  $('hsub').textContent = game.phase === 'lobby' ? 'เกมลงทุนจำลอง 3 ตา · เงินตั้งต้น 100,000 บาท' : game.phase === 'ended' ? 'จบเกมแล้ว' : `ตาที่ ${R()} · ${PHASE[game.phase] || ''}`;
+}
+
+/* ---------- เลือกกลุ่ม ---------- */
+function renderPick() {
+  const btns = [];
+  for (let i = 1; i <= GROUPS; i++) {
+    const g = at(groups, i), taken = g && g.owner;
+    btns.push(`<button class="gbtn" data-g="${i}" ${taken ? 'disabled' : ''}>${i}<small>${taken ? 'มีตัวแทนแล้ว' : 'ว่าง กดเลือก'}</small></button>`);
+  }
+  app.innerHTML = `<div class="step"><span class="n">เริ่มต้น</span><h2>เลือกกลุ่มของเรา</h2></div>
+   <p class="hint">ให้ตัวแทนกลุ่ม 1 คนเลือก เครื่องนี้จะเป็นเครื่องเดียวที่แบ่งเงินให้กลุ่มได้ตลอดเกม</p>
+   <div class="groups">${btns.join('')}</div>`;
+}
+async function pick(g) {
+  const sure = await popup({ type: 'info', title: `ยืนยันเป็นตัวแทน ${gname(g)}?`, msg: 'เลือกแล้วเปลี่ยนเองไม่ได้ ถ้าเลือกผิดต้องให้พี่ host ปลดล็อก', ok: 'ใช่ กลุ่มนี้แหละ', cancel: 'ยกเลิก' });
+  if (!sure) return;
+  try {
+    const ok = await D.claim(`groups/${g}/owner`, D.uid);
+    if (!ok) return popup({ title: 'มีคนเลือกกลุ่มนี้ไปแล้ว', msg: `${gname(g)} มีตัวแทนแล้ว ถ้าเป็นกลุ่มของเราจริง ให้บอกพี่ host ช่วยปลดล็อก` });
+    myG = g; claiming = Date.now();
+    try { localStorage.setItem('ic-group', String(g)); } catch (e) {}
+    await D.update(`groups/${g}`, { joinedAt: D.TS }).catch(() => {});
+    viewKey = ''; tick();
+  } catch (e) { popup({ title: 'เลือกกลุ่มไม่สำเร็จ', msg: errText(e) }); }
+}
+
+/* ---------- หน้าหลัก ---------- */
+function render() {
+  if (!mine()) return renderPick();
+  if (!presenceOn) { presenceOn = true; D.presence(`groups/${myG}/online`); }
+  const ph = game.phase, r = R(), rd = ROUNDS[r] || {};
+  if (ph === 'lobby') {
+    app.innerHTML = waitBox('เข้ากลุ่มเรียบร้อย ✓', `เครื่องนี้เป็นตัวแทน ${gname(myG)} รอพี่เริ่มเกมได้เลย`);
+  } else if (ph === 'news') {
+    app.innerHTML = `<div class="step"><span class="n">ตาที่ ${r}</span><h2>ข่าวจากวงใน</h2></div>
+     <div class="news"><span class="tag">ข่าวจากวงใน</span><p></p></div>
+     <p class="hint" style="margin-top:16px">คุยกันในกลุ่มว่าข่าวนี้จะทำให้สินทรัพย์ไหนขึ้นหรือลง เดี๋ยวพี่จะเปิดให้แบ่งเงิน</p>`;
+    app.querySelector('.news p').textContent = rd.news || '';
+  } else if (ph === 'open') {
+    renderAlloc();
+  } else if (ph === 'closed') {
+    renderLocked('ปิดรับแล้ว รอเฉลย', 'นี่คือเงินที่กลุ่มเราลงไว้ตานี้');
+  } else if (ph === 'event') {
+    app.innerHTML = `<div class="step"><span class="n">ตาที่ ${r}</span><h2>เกิดอะไรขึ้น?</h2></div>
+     <div class="news ev"><span class="tag">ข่าวด่วน</span><p></p></div><div id="mine" style="margin-top:18px"></div>`;
+    app.querySelector('.news p').textContent = rd.event || '';
+    lockedSummary($('mine'));
+  } else if (ph === 'reveal') {
+    renderReveal();
+  } else if (ph === 'ended') {
+    renderEnd();
+  }
+}
+const waitBox = (t, s) => `<div class="card wait"><span class="dots"><i></i><i></i><i></i></span><div class="big">${t}</div><p>${s}</p></div>`;
+
+function cur() { const rows = compute(at(groups, myG), game); return { rows, row: rows[R() - 1] }; }
+
+function renderAlloc() {
+  const r = R(), { row } = cur();
+  const g = at(groups, myG), saved = at(g.rounds, r);
+  const dk = myG + '|' + r;
+  if (draftKey !== dk) { draftKey = dk; draft = normAlloc(saved && saved.alloc); }
+  const confirmed = !!(saved && saved.confirmed);
+  const news = (ROUNDS[r] || {}).news || '';
+  app.innerHTML = `<div class="step"><span class="n">ตาที่ ${r}</span><h2>แบ่งเงินลงทุน</h2></div>
+  <div class="news mini" style="margin-bottom:16px"><span class="tag">ข่าวจากวงใน</span><p id="nw"></p></div>
+  <div class="lay"><section><p class="hint">ลงที่ไหนก็ได้ไม่เกิน 40% ต่อที่ ไม่ต้องลงให้ครบ เงินที่ไม่ได้ลงจะเก็บเป็นเงินสด (ไม่ได้ไม่เสีย)</p>
+  <div class="grid">${ASSETS.map(a => `<div class="tile" id="t${a.k}">${assetHead(a)}<p class="desc">${a.d}</p>
+    <div><label class="l" for="in${a.k}">ลงเงิน</label><div class="money"><input id="in${a.k}" data-k="${a.k}" inputmode="decimal" autocomplete="off" value="${draft[a.k] ? fm(draft[a.k]) : ''}" placeholder="0" ${confirmed ? 'disabled' : ''}><span>บาท</span></div></div>
+    <div class="chips">${[0, 10, 20, 30, 40].map(p => `<button data-k="${a.k}" data-p="${p}" ${confirmed ? 'disabled' : ''}>${p}%</button>`).join('')}</div>
+    <div class="bar"><b id="b${a.k}" style="background:${a.c}"></b></div>
+    <div class="pct"><span>สัดส่วน <strong id="p${a.k}">0%</strong></span><span>สูงสุด 40%</span></div>
+    <div class="warn" id="w${a.k}"></div></div>`).join('')}</div></section>
+  <aside class="tray"><div class="row"><span>เงินต้นตาที่ ${r}</span><b>${fm(row.start)} ฿</b></div>
+    <div class="box"><div class="stack" id="stk"></div><div class="row"><span>ลงทุนไป</span><b id="sInv"></b></div><div class="row"><span>เงินสดเหลือ</span><b id="sCash"></b></div></div>
+    <div id="act"></div></aside></div>`;
+  $('nw').textContent = news;
+  refresh();
+}
+
+function refresh() {
+  if (!mine()) { if (!myG) renderPick(); return; }
+  if (game.phase !== 'open' || !$('stk')) { if (game.phase === 'reveal' || game.phase === 'ended') { viewKey = ''; return render(); } return; }
+  const r = R(), { row } = cur(), st = row.start;
+  const saved = at(at(groups, myG).rounds, r), confirmed = !!(saved && saved.confirmed);
+  const v = validate(draft, st);
+  ASSETS.forEach(a => {
+    const p = st ? draft[a.k] / st * 100 : 0, over = draft[a.k] > v.cap + 0.005;
+    $('b' + a.k).style.width = Math.min(p, 100) + '%';
+    $('p' + a.k).textContent = fm(p) + '%';
+    $('w' + a.k).textContent = over ? `เกิน 40% ใส่ได้ไม่เกิน ${fm(v.cap)} บาท` : '';
+    $('t' + a.k).classList.toggle('bad', over);
+  });
+  $('stk').innerHTML = ASSETS.map(a => `<i style="width:${st ? draft[a.k] / st * 100 : 0}%;background:${a.c}"></i>`).join('');
+  $('sInv').textContent = fm(v.inv) + ' ฿';
+  const cash = st - v.inv; $('sCash').textContent = fm(cash) + ' ฿'; $('sCash').className = cash < 0 ? 'm' : '';
+  $('act').innerHTML = confirmed
+    ? '<div class="done">ส่งแล้ว ✓<br><small>แก้ได้จนกว่าพี่จะปิดรับ</small></div><button class="cta ghost" id="edit">แก้ไขการแบ่งเงิน</button>'
+    : '<button class="cta" id="go">ยืนยันการลงทุน</button>';
+  $('act').style.display = 'grid'; $('act').style.gap = '10px';
+}
+
+function scheduleSave() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    D.set(`groups/${myG}/rounds/${R()}`, { alloc: draft, confirmed: false }).catch(e => popup({ title: 'บันทึกไม่สำเร็จ', msg: errText(e) }));
+  }, 600);
+}
+
+async function confirmAlloc() {
+  const st = cur().row.start, v = validate(draft, st);
+  const errs = [];
+  v.over.forEach(a => errs.push(`${a.n} ใส่ ${fm(draft[a.k])} บาท เกิน 40% (ใส่ได้ไม่เกิน ${fm(v.cap)} บาท)`));
+  if (v.overTotal) errs.push(`ลงเงินรวม ${fm(v.inv)} บาท เกินเงินที่มี ${fm(st)} บาท`);
+  if (errs.length) return popup({ title: 'ยังยืนยันไม่ได้', msg: errs });
+  if (v.inv === 0) { const ok = await popup({ type: 'warn', title: 'ไม่ลงทุนเลยเหรอ?', msg: 'ตานี้กลุ่มเราจะถือเงินสดทั้งหมด ไม่ได้กำไรและไม่ขาดทุน', ok: 'ใช่ ถือเงินสด', cancel: 'กลับไปแบ่ง' }); if (!ok) return; }
+  clearTimeout(saveT);
+  try {
+    await D.set(`groups/${myG}/rounds/${R()}`, { alloc: draft, confirmed: true, confirmedAt: D.TS });
+    popup({ type: 'ok', title: 'ส่งแล้ว!', msg: `ลงทุนไป ${fm(v.inv)} บาท เก็บเป็นเงินสด ${fm(st - v.inv)} บาท รอพี่เฉลยได้เลย`, ok: 'โอเค' });
+  } catch (e) { popup({ title: 'ส่งไม่สำเร็จ', msg: errText(e) }); }
+}
+
+function lockedSummary(el) {
+  const { row } = cur();
+  const used = row.confirmed && !row.invalid;
+  el.innerHTML = `<div class="card"><h3 style="font-size:20px;margin-bottom:10px">กลุ่มเราลงไว้ตาที่ ${R()}</h3>
+   ${used ? ASSETS.map(a => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span><i class="dot" style="background:${a.c}"></i>${a.n}</span><b>${fm(row.alloc[a.k])} ฿</b></div>`).join('') + `<div class="row" style="padding:6px 0"><span>เงินสด</span><b>${fm(row.start - row.inv)} ฿</b></div>`
+     : `<p class="warn" style="font-size:16px">${row.invalid ? 'การแบ่งเงินผิดกติกา' : 'ไม่ได้กดยืนยันทันเวลา'} ตานี้จึงถือเงินสดทั้งหมด ${fm(row.start)} บาท</p>`}</div>`;
+}
+function renderLocked(t, s) {
+  app.innerHTML = `<div class="step"><span class="n">ตาที่ ${R()}</span><h2>${t}</h2></div><p class="hint">${s}</p><div id="mine"></div>`;
+  lockedSummary($('mine'));
+}
+
+function rankList(list, limit) {
+  return '<div class="rank">' + list.slice(0, limit).map(x => `<div class="rk ${x.g === myG ? 'me' : ''} ${x.rank === 1 ? 'top' : ''}"><span class="no">${x.rank}</span><span class="nm">${gname(x.g)}${x.g === myG ? ' (เรา)' : ''}</span><span class="mv">${fm(x.m)} ฿<small class="${x.m >= START ? 'p' : 'm'}">${fp((x.m / START - 1) * 100)}</small></span></div>`).join('') + '</div>';
+}
+
+function renderReveal() {
+  const r = R(), { row } = cur(), ret = row.ret || {}, notes = (ROUNDS[r] || {}).notes || {};
+  const list = standings(groups, game), me = list.find(x => x.g === myG);
+  const ch = row.close != null ? (row.close / row.start - 1) * 100 : 0;
+  app.innerHTML = `<div class="step"><span class="n">ตาที่ ${r}</span><h2>เฉลยผลตอบแทน</h2></div>
+  <div class="lay"><section><div class="grid">${ASSETS.map(a => {
+    const rt = num(ret[a.k]), inv = row.alloc[a.k], end = inv * (1 + rt / 100);
+    return `<div class="tile">${assetHead(a)}<div class="rt ${rt > 0 ? 'p' : rt < 0 ? 'm' : ''}">${fp(rt)}</div><p class="desc" data-n="${a.k}"></p>
+     <div class="res"><span class="${end - inv > 0 ? 'p' : end - inv < 0 ? 'm' : ''}" style="font-size:14px">ลง ${fm(inv)} → ${(end - inv > 0 ? '+' : '') + fm(end - inv)}</span><span class="v">${fm(end)} ฿</span></div></div>`;
+  }).join('')}</div></section>
+  <aside class="tray"><div class="total"><div class="sub" style="color:var(--mute)">เงินปิดตาที่ ${r}</div><div class="big">${fm(row.close ?? row.start)} ฿</div><div class="${ch > 0 ? 'p' : ch < 0 ? 'm' : ''}">${fp(ch)} จากต้นตา</div></div>
+   ${me ? `<div class="box" style="text-align:center"><div class="sub" style="color:var(--mute)">อันดับตอนนี้</div><div class="big" style="font-size:38px">#${me.rank} <small style="font-size:18px;color:var(--mute)">จาก ${list.length} กลุ่ม</small></div></div>` : ''}
+   ${rankList(list, 3)}</aside></div>`;
+  app.querySelectorAll('[data-n]').forEach(p => p.textContent = notes[p.dataset.n] || '');
+}
+
+function renderEnd() {
+  const list = standings(groups, game), me = list.find(x => x.g === myG);
+  const rows = compute(at(groups, myG), game), fin = money(rows), ch = (fin / START - 1) * 100;
+  app.innerHTML = `<div class="card" style="background:var(--head);color:#fff;border:0;text-align:center;padding:32px 20px">
+    <div style="font-family:Mitr;font-size:22px">${me && me.rank === 1 ? '🏆 แชมป์นักลงทุน!' : gname(myG)}</div>
+    <div class="sub">เงินสุดท้ายหลังจบ 3 ตา</div>
+    <div class="big" style="font-size:clamp(40px,10vw,64px);color:var(--sun)">${fm(fin)} ฿</div>
+    <div style="font-family:Mitr;font-size:20px">${fin >= START ? 'กำไร' : 'ขาดทุน'} ${fm(Math.abs(fin - START))} บาท (${fp(ch)})</div>
+    ${me ? `<div style="margin-top:10px;font-size:18px">อันดับ ${me.rank} จาก ${list.length} กลุ่ม</div>` : ''}</div>
+   <h3 style="font-size:20px;margin:22px 0 10px">อันดับทุกกลุ่ม</h3>${rankList(list, 99)}`;
+}
+
+/* ---------- events ---------- */
+app.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.g) return pick(Number(b.dataset.g));
+  if (b.dataset.p !== undefined) {
+    const st = cur().row.start; draft[b.dataset.k] = Math.floor(st * b.dataset.p) / 100;
+    $('in' + b.dataset.k).value = draft[b.dataset.k] ? fm(draft[b.dataset.k]) : '';
+    if (Number(b.dataset.p) > 40) popup({ title: 'เกิน 40%' });
+    refresh(); scheduleSave(); return;
+  }
+  if (b.id === 'go') return confirmAlloc();
+  if (b.id === 'edit') {
+    D.set(`groups/${myG}/rounds/${R()}`, { alloc: draft, confirmed: false }).then(() => { viewKey = ''; render(); }).catch(err => popup({ title: 'แก้ไขไม่ได้', msg: errText(err) }));
+  }
+});
+app.addEventListener('input', e => {
+  const t = e.target; if (!t.dataset.k) return;
+  if (/[^\d.,]/.test(t.value)) {
+    t.value = t.value.replace(/[^\d.,]/g, '');
+    if (!warnedChars) { warnedChars = true; popup({ title: 'ใส่ได้แค่ตัวเลข', msg: 'พิมพ์จำนวนเงินเป็นตัวเลขบาทเท่านั้น เช่น 20000 (ห้ามติดลบหรือใส่ตัวอักษร)' }); }
+  }
+  if ((t.value.match(/\./g) || []).length > 1) t.value = t.value.replace(/\.(?=.*\.)/g, '');
+  draft[t.dataset.k] = Math.max(0, num(t.value));
+  refresh(); scheduleSave();
+});
+app.addEventListener('change', e => {
+  const t = e.target; if (!t.dataset.k) return;
+  const k = t.dataset.k, st = cur().row.start, v = validate(draft, st);
+  if (num(t.value)) t.value = fm(num(t.value));
+  if (draft[k] > v.cap + 0.005) popup({ title: 'เกิน 40% แล้ว!', msg: `${ASSETS.find(a => a.k === k).n} ใส่ได้ไม่เกิน ${fm(v.cap)} บาท (40% ของเงินที่มี) ลดตัวเลขลงก่อนนะ` });
+  else if (v.overTotal) popup({ title: 'เงินไม่พอ!', msg: `ตอนนี้ลงรวม ${fm(v.inv)} บาท แต่มีเงินแค่ ${fm(st)} บาท` });
+});
+</script>
+</body>
+</html>
